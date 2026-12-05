@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=20261205-favorites">
   <link rel="stylesheet" href="./review.css">
   <link rel="stylesheet" href="./grammar.css?v=20261029-grammar-style-4">
   <link rel="stylesheet" href="./listening.css">
@@ -25,7 +25,7 @@
     </aside>
 
     <div class="main-area">
-      <header class="topbar"><div class="mobile-brand">六级精读台</div><div class="breadcrumb">历年真题 <span>/</span> <strong id="breadcrumb-current">加载中</strong></div><div class="study-modes" aria-label="学习模块"><button type="button" data-study-mode="reading" class="active">阅读</button><button type="button" data-study-mode="listening">听力</button></div><button id="mobile-library-button" class="mobile-library-button" aria-expanded="false" aria-controls="exam-nav">选择试卷 ☰</button><div class="topbar-meta">SELECT · HOVER · UNDERSTAND</div></header>
+      <header class="topbar"><div class="mobile-brand">六级精读台</div><div class="breadcrumb">历年真题 <span>/</span> <strong id="breadcrumb-current">加载中</strong></div><div class="study-modes" aria-label="学习模块"><button type="button" data-study-mode="reading" class="active">阅读</button><button type="button" data-study-mode="listening">听力</button></div><button type="button" id="favorites-open" class="favorites-open outline-button" aria-haspopup="dialog" aria-controls="favorites-dialog">生词本 <span id="favorites-count">0</span></button><button id="mobile-library-button" class="mobile-library-button" aria-expanded="false" aria-controls="exam-nav">选择试卷 ☰</button></header>
       <div class="workspace">
         <main class="reader" id="main">
           <section class="reader-intro" aria-labelledby="reader-title">
@@ -52,6 +52,12 @@
   <div id="word-popover" class="word-popover" role="status" hidden></div>
   <dialog id="mobile-detail" class="mobile-detail"><button class="dialog-close" id="mobile-detail-close" aria-label="关闭">×</button><div id="mobile-detail-content"></div></dialog>
   <dialog id="method-dialog" class="method-dialog"><button class="dialog-close" id="method-close" aria-label="关闭">×</button><div id="method-content"></div></dialog>
-  <script type="module" src="./app.js?v=20261029-grammar-style-4"></script>
+  <dialog id="favorites-dialog" class="method-dialog favorites-dialog" aria-labelledby="favorites-title">
+    <button type="button" class="dialog-close" id="favorites-close" aria-label="关闭生词本" autofocus>×</button>
+    <h2 id="favorites-title">我的生词本</h2>
+    <p id="favorites-summary" role="status"></p>
+    <ul id="favorites-list" class="favorites-list"></ul>
+  </dialog>
+  <script type="module" src="./app.js?v=20261205-dictionary"></script>
 </body>
 </html>

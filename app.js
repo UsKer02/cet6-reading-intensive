@@ -4,6 +4,7 @@ import {initListening} from './listening.js';
 
 const TARGET = 'cet6_2024_06_2_p1';
 const LAST_PASSAGE_KEY = 'cet6-section-c-last-passage-v2';
+const FAVORITES_KEY = 'cet6-favorite-words-v1';
 const $ = selector => document.querySelector(selector);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const posChinese = {NOUN:'名词',VERB:'动词',ADJ:'形容词',ADV:'副词',PROPN:'专有名词',PRON:'代词',ADP:'介词',DET:'限定词',AUX:'助动词',CCONJ:'并列连词',SCONJ:'从属连词',NUM:'数词',PART:'小品词',INTJ:'感叹词'};
@@ -70,6 +71,8 @@ let selectionTimer;
 let activeWordNode = null;
 let formLemmaMap = new Map();
 let listeningReady;
+let dictionarySupplement = {};
+let favorites = readFavorites();
 
 function passageLabel(p){return `${p.year}.${String(p.month).padStart(2,'0')} · 第${p.set}套 · Passage ${p.number===1?'One':'Two'}`}
 function editionLabel(p){return `${p.year}.${String(p.month).padStart(2,'0')} · 第${p.set}套`}
@@ -119,7 +122,7 @@ function renderPassage(){
   $('#review-edition').textContent=`${editionLabel(p)} · ${p.number===1?'46–50':'51–55'}`;
   $('#review-section').hidden=false;
   renderCurrentReview();
-  clearTimeout(wordHoverTimer);activeWordNode=null;currentSentence=null;currentWord=null;panel='word';updateInspectorTabs();renderInspector();
+  clearTimeout(wordHoverTimer);$('#word-popover').hidden=true;activeWordNode=null;currentSentence=null;currentWord=null;panel='word';updateInspectorTabs();renderInspector();
   renderLibrary();
   closeLibrary();
 }
@@ -165,8 +168,18 @@ function lemmaForSurface(surface){
   return candidates.map(item=>formLemmaMap.get(item)).find(Boolean)||bare;
 }
 
+function dictionaryEntry(key, surface=key){
+  const dictionary = archive?.dictionary || {};
+  const normalized = key.replaceAll('’',"'").replace(/(?:'s|-)$/,'');
+  const keys = [key,surface.toLowerCase(),normalized];
+  const base = dictionary[keys.find(item => Object.hasOwn(dictionary,item))];
+  const extra = dictionarySupplement[keys.find(item => Object.hasOwn(dictionarySupplement,item))];
+  if (!extra || base?.meanings?.some(line => /\p{Script=Han}/u.test(line))) return base;
+  return {...base,...extra};
+}
+
 function wordData(key,surface,pos,sentenceIndex,context=''){
-  const entry=archive.dictionary[key]||archive.dictionary[surface.toLowerCase()];
+  const entry=dictionaryEntry(key,surface);
   const freq=fullFrequency?.frequency?.[key]||archive.frequency[key]||{papers:0,occurrences:0,hits:[],forms:[]};
   return {key,surface,pos,sentenceIndex,entry,freq,context};
 }
@@ -221,6 +234,86 @@ function meaningItems(entry,pos){
   }).join('');
 }
 
+function wordSentence(word){
+  return word.context || article().sentences[word.sentenceIndex]?.text || '';
+}
+
+function readFavorites(){
+  try {
+    const saved = JSON.parse(localStorage.getItem(FAVORITES_KEY));
+    if (!Array.isArray(saved)) return new Map();
+    const words = saved.filter(word => word && word.key &&
+      ['key','meaning','sentence','source'].every(field => typeof word[field] === 'string'));
+    return new Map(words.map(word => [word.key, word]));
+  } catch {
+    return new Map();
+  }
+}
+
+function favoriteLabel(saved){
+  return saved ? '★ 已收藏' : '☆ 收藏';
+}
+
+function favoriteButton(key){
+  const saved = favorites.has(key);
+  return `<button type="button" class="favorite-button" data-favorite-word="${escapeHTML(key)}" aria-label="收藏 ${escapeHTML(key)}" aria-pressed="${saved}">${favoriteLabel(saved)}</button>`;
+}
+
+function renderFavorites(){
+  $('#favorites-summary').textContent = favorites.size ? `共 ${favorites.size} 个词 · 保存在当前浏览器` : '还没有收藏。查词时点击「收藏」即可添加。';
+  $('#favorites-list').innerHTML = [...favorites.values()].reverse().map(word => {
+    const meaning = word.meaning === '暂未收录释义' || !/\p{Script=Han}/u.test(word.meaning)
+      ? dictionaryEntry(word.key)?.meanings?.[0] || word.meaning
+      : word.meaning;
+    return `
+    <li class="favorites-word">
+      <div class="favorites-row">
+        <strong lang="en">${escapeHTML(word.key)}</strong>
+        <button type="button" class="favorite-button" data-remove-favorite="${escapeHTML(word.key)}" aria-label="移除 ${escapeHTML(word.key)}">移除</button>
+      </div>
+      <p>${escapeHTML(meaning)}</p>
+      ${word.sentence ? `<p class="favorites-context" lang="en">${escapeHTML(word.sentence)}</p>` : ''}
+      <small>${escapeHTML(word.source)}</small>
+    </li>`;
+  }).join('');
+}
+
+function refreshFavoriteControls(){
+  $('#favorites-count').textContent = favorites.size;
+  for (const button of document.querySelectorAll('[data-favorite-word]')){
+    const key = button.dataset.favoriteWord;
+    const saved = favorites.has(key);
+    button.setAttribute('aria-pressed', String(saved));
+    button.setAttribute('aria-label', `收藏 ${key}`);
+    button.textContent = favoriteLabel(saved);
+  }
+  if ($('#favorites-dialog').open) renderFavorites();
+}
+
+function saveFavorites(next, button){
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify([...next.values()]));
+  } catch {
+    button.textContent = '保存失败';
+    button.setAttribute('aria-label', '保存失败，请检查浏览器存储权限或空间');
+    return false;
+  }
+  favorites = next;
+  refreshFavoriteControls();
+  return true;
+}
+
+function toggleFavorite(word, button){
+  const next = readFavorites();
+  if (!next.delete(word.key)){
+    const meanings = word.entry?.meanings || [];
+    const meaning = meanings.find(line => relevantMeaning(line, word.pos)) || meanings[0] || '暂未收录释义';
+    const source = document.body.classList.contains('listening-mode') ? $('#breadcrumb-current').textContent : passageLabel(article());
+    next.set(word.key, {key:word.key, meaning, sentence:wordSentence(word), source});
+  }
+  saveFavorites(next, button);
+}
+
 function yearBars(freq){
   const years=[2022,2023,2024,2025,2026];
   const counts=years.map(year=>freq.hits.filter(id=>yearOfExam(id)===year).length);
@@ -234,14 +327,14 @@ function sourceHits(freq){
 
 function fullWordCard(){
   if(!currentWord)return `<div class="empty-panel"><div class="empty-illustration">Aa</div><span class="panel-kicker">WORD INSPECTOR</span><h2>把鼠标移到单词上</h2><p>这里会显示本句词性、不同义项、词形变化、词汇联想、文中搭配，以及 2022–2026 年整套真题词频。</p><div class="empty-example">试试正文中的 <b>mobility</b>、<b>belief</b> 或任意其他词。</div></div>`;
-  const {key,surface,pos,sentenceIndex,entry,freq,context}=currentWord;
-  const sentence=context||article().sentences[sentenceIndex]?.text||'';
+  const {key,surface,pos,entry,freq,context}=currentWord;
+  const sentence=wordSentence(currentWord);
   const note=article().id===TARGET?curatedWordMap[key]:null;
   const definitions=entry?.definitions||[];
   const forms=entry?.forms||[];
   const domainMeanings=entry?.domainMeanings||[];
   const phrases=phraseAssociations(key);
-  return `<div class="word-panel"><span class="panel-kicker">WORD INSPECTOR</span><h2>${escapeHTML(surface)}</h2>${surface.toLowerCase()!==key?`<div class="lemma-line">词元：<strong>${escapeHTML(key)}</strong></div>`:''}<div class="pronunciation-row"><span class="phonetic">${entry?.phonetic?`/${escapeHTML(entry.phonetic)}/`:'音标暂缺'}</span>${speakerButton(surface)}</div><div class="context-pos">${context?'题目／选项词汇':'本句词性'} <strong>${escapeHTML(context?'点击或停留后固定显示':posChinese[pos]||pos||'待辨认')}</strong></div><div class="context-example"><b>${context?'题目语境':'文中原句'}</b><p>${escapeHTML(sentence)}</p></div>${note?`<div class="study-notes"><h3>本篇怎么理解</h3><p>${escapeHTML(note.context)}</p><dl><dt>重要搭配</dt><dd>${escapeHTML(note.collocation)}</dd><dt>易混辨析</dt><dd>${escapeHTML(note.confusion)}</dd><dt>本题考点</dt><dd>${escapeHTML(note.exam)}</dd></dl><div class="note-example"><b>例句</b> ${escapeHTML(note.example)}</div></div>`:''}<div class="panel-rule"></div><h3>中文释义${pos?' · 按本句词性优先':''}</h3><div class="meanings">${meaningItems(entry,pos)}</div>${familyCards(key)}${forms.length?`<div class="word-forms"><h3>语法词形变化</h3><p>这些形式保留同一词元，括号内说明变化后的语法用途。</p><div>${forms.map(form=>`<span><small>${escapeHTML(form.label)}</small>${escapeHTML(form.value)}</span>`).join('')}</div></div>`:''}${phrases.length?`<div class="word-phrases"><h3>文中搭配与词组</h3>${phrases.map(phrase=>`<span>${escapeHTML(phrase)}</span>`).join('')}</div>`:''}${definitions.length?`<details class="extra-detail"><summary>英文释义 · ${definitions.length} 条</summary><div class="english-senses">${definitions.map(line=>`<p>${escapeHTML(line)}</p>`).join('')}</div></details>`:''}${domainMeanings.length?`<details class="extra-detail"><summary>领域释义 · ${domainMeanings.length} 条</summary><div class="english-senses">${domainMeanings.map(line=>`<p>${escapeHTML(line)}</p>`).join('')}</div></details>`:''}<div class="frequency-card"><div class="frequency-heading"><span>整套真题词频</span><strong>${freq.papers}<small> / ${fullFrequency?.examCount||archive.examCount} 套</small></strong></div><p>2022–2026 年六级整卷可见英语；合并同一词元的词形，共检出 ${freq.occurrences} 次。听力含题干与选项，不含录音原文。</p>${yearBars(freq)}${sourceHits(freq)}</div><p class="dictionary-credit">中英释义与词形来自 <a href="https://github.com/skywind3000/ECDICT" target="_blank" rel="noopener noreferrer">ECDICT ↗</a>；英汉条目独立列出，并非逐条对译。朗读由浏览器语音功能生成。自动识别的词性请结合原句判断。</p></div>`;
+  return `<div class="word-panel"><span class="panel-kicker">WORD INSPECTOR</span><h2>${escapeHTML(surface)}</h2>${surface.toLowerCase()!==key?`<div class="lemma-line">词元：<strong>${escapeHTML(key)}</strong></div>`:''}<div class="pronunciation-row"><span class="phonetic">${entry?.phonetic?`/${escapeHTML(entry.phonetic)}/`:'音标暂缺'}</span>${speakerButton(surface)}${favoriteButton(key)}</div><div class="context-pos">${context?'题目／选项词汇':'本句词性'} <strong>${escapeHTML(context?'点击或停留后固定显示':posChinese[pos]||pos||'待辨认')}</strong></div><div class="context-example"><b>${context?'题目语境':'文中原句'}</b><p>${escapeHTML(sentence)}</p></div>${note?`<div class="study-notes"><h3>本篇怎么理解</h3><p>${escapeHTML(note.context)}</p><dl><dt>重要搭配</dt><dd>${escapeHTML(note.collocation)}</dd><dt>易混辨析</dt><dd>${escapeHTML(note.confusion)}</dd><dt>本题考点</dt><dd>${escapeHTML(note.exam)}</dd></dl><div class="note-example"><b>例句</b> ${escapeHTML(note.example)}</div></div>`:''}<div class="panel-rule"></div><h3>中文释义${pos?' · 按本句词性优先':''}</h3><div class="meanings">${meaningItems(entry,pos)}</div>${familyCards(key)}${forms.length?`<div class="word-forms"><h3>语法词形变化</h3><p>这些形式保留同一词元，括号内说明变化后的语法用途。</p><div>${forms.map(form=>`<span><small>${escapeHTML(form.label)}</small>${escapeHTML(form.value)}</span>`).join('')}</div></div>`:''}${phrases.length?`<div class="word-phrases"><h3>文中搭配与词组</h3>${phrases.map(phrase=>`<span>${escapeHTML(phrase)}</span>`).join('')}</div>`:''}${definitions.length?`<details class="extra-detail"><summary>英文释义 · ${definitions.length} 条</summary><div class="english-senses">${definitions.map(line=>`<p>${escapeHTML(line)}</p>`).join('')}</div></details>`:''}${domainMeanings.length?`<details class="extra-detail"><summary>领域释义 · ${domainMeanings.length} 条</summary><div class="english-senses">${domainMeanings.map(line=>`<p>${escapeHTML(line)}</p>`).join('')}</div></details>`:''}<div class="frequency-card"><div class="frequency-heading"><span>整套真题词频</span><strong>${freq.papers}<small> / ${fullFrequency?.examCount||archive.examCount} 套</small></strong></div><p>2022–2026 年六级整卷可见英语；合并同一词元的词形，共检出 ${freq.occurrences} 次。听力含题干与选项，不含录音原文。</p>${yearBars(freq)}${sourceHits(freq)}</div><p class="dictionary-credit">中英释义与词形来自 <a href="https://github.com/skywind3000/ECDICT" target="_blank" rel="noopener noreferrer">ECDICT ↗</a>；英汉条目独立列出，并非逐条对译。朗读由浏览器语音功能生成。自动识别的词性请结合原句判断。</p></div>`;
 }
 
 function grammarCard(){
@@ -268,7 +361,7 @@ function hoverWord(word,event){
   const d=currentWord;
   const lines=[...(d.entry?.meanings||[])].sort((a,b)=>Number(relevantMeaning(b,d.pos))-Number(relevantMeaning(a,d.pos))).slice(0,3);
   const box=$('#word-popover');
-  box.innerHTML=`<div class="popover-word">${escapeHTML(d.surface)}</div><div class="popover-pronunciation"><span>${d.entry?.phonetic?`/${escapeHTML(d.entry.phonetic)}/`:'音标暂缺'}</span>${speakerButton(d.surface)}</div><div class="popover-pos">${d.context?'题目／选项词汇':`本句：${escapeHTML(posChinese[d.pos]||d.pos)}`}</div><div class="popover-meanings">${lines.map(x=>`<p>${escapeHTML(x)}</p>`).join('')||'<p>暂未收录释义</p>'}</div><div class="popover-frequency">近五年整卷：<b>${d.freq.papers}/${fullFrequency?.examCount||archive.examCount} 套</b></div><div class="popover-more">详细释义与词汇联想见右侧词卡 →</div>`;
+  box.innerHTML=`<div class="popover-word">${escapeHTML(d.surface)}</div><div class="popover-pronunciation"><span>${d.entry?.phonetic?`/${escapeHTML(d.entry.phonetic)}/`:'音标暂缺'}</span>${speakerButton(d.surface)}${favoriteButton(d.key)}</div><div class="popover-pos">${d.context?'题目／选项词汇':`本句：${escapeHTML(posChinese[d.pos]||d.pos)}`}</div><div class="popover-meanings">${lines.map(x=>`<p>${escapeHTML(x)}</p>`).join('')||'<p>暂未收录释义</p>'}</div><div class="popover-frequency">近五年整卷：<b>${d.freq.papers}/${fullFrequency?.examCount||archive.examCount} 套</b></div><div class="popover-more">详细释义与词汇联想见右侧词卡 →</div>`;
   box.hidden=false;
   const rect=word.getBoundingClientRect();
   const left=Math.min(Math.max(12,rect.left),window.innerWidth-296);
@@ -314,6 +407,11 @@ function closeLibrary(){document.body.classList.remove('library-open');$('#mobil
 document.addEventListener('pointerover',event=>{const word=event.target.closest('.word,.review-word');if(word)scheduleWord(word,event)});
 document.addEventListener('pointerout',event=>{const word=event.target.closest('.word,.review-word');if(word&&!word.contains(event.relatedTarget)){clearTimeout(wordHoverTimer);hidePopover()}});
 document.addEventListener('click',event=>{
+  const favorite = event.target.closest('[data-favorite-word]');
+  if (favorite && currentWord?.key === favorite.dataset.favoriteWord){
+    toggleFavorite(currentWord, favorite);
+    return;
+  }
   if(handleReviewClick(event)||handleGrammarClick(event))return;
   const speaker=event.target.closest('[data-speak]');if(speaker){event.preventDefault();speakWord(speaker.dataset.speak);return}
   const nav=event.target.closest('[data-passage]');if(nav){choosePassage(nav.dataset.passage);return}
@@ -339,6 +437,30 @@ $('#mobile-library-button').addEventListener('click',()=>{const open=document.bo
 $('#method-button').addEventListener('click',()=>$('#method-dialog').showModal());
 $('#method-close').addEventListener('click',()=>$('#method-dialog').close());
 $('#mobile-detail-close').addEventListener('click',()=>$('#mobile-detail').close());
+$('#favorites-open').addEventListener('click',()=>{
+  clearTimeout(wordHoverTimer);
+  $('#word-popover').hidden = true;
+  renderFavorites();
+  $('#favorites-dialog').showModal();
+});
+$('#favorites-close').addEventListener('click',()=>$('#favorites-dialog').close());
+$('#favorites-list').addEventListener('click',event=>{
+  const button = event.target.closest('[data-remove-favorite]');
+  if (!button) return;
+  const row = button.closest('li');
+  const adjacent = (row.nextElementSibling || row.previousElementSibling)?.querySelector('button')?.dataset.removeFavorite;
+  const next = readFavorites();
+  next.delete(button.dataset.removeFavorite);
+  if (!saveFavorites(next, button)) return;
+  const focus = [...$('#favorites-list').querySelectorAll('[data-remove-favorite]')].find(item => item.dataset.removeFavorite === adjacent);
+  (focus || $('#favorites-close')).focus();
+});
+window.addEventListener('storage',event=>{
+  if (event.storageArea !== localStorage || (event.key && event.key !== FAVORITES_KEY)) return;
+  favorites = readFavorites();
+  refreshFavoriteControls();
+});
+refreshFavoriteControls();
 for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close()});
 
 loadGrammarData().then(()=>{
@@ -348,9 +470,17 @@ loadGrammarData().then(()=>{
 }).catch(error=>console.error('句法资料加载失败',error));
 
 const reviewReady=initReview();
+const dictionaryReady=fetch('./dictionary-supplement.json').then(response=>{
+  if(!response.ok)throw new Error('补充词典加载失败');
+  return response.json();
+}).catch(error=>{
+  console.warn(error);
+  return {};
+});
 
-Promise.all([fetch('./corpus.json?v=20261029-2023-june-audit-1').then(response=>{if(!response.ok)throw new Error('语料加载失败');return response.json()}),fetch('./frequency-full.json?v=20261029-2023-june-audit-1').then(response=>{if(!response.ok)throw new Error('整卷词频加载失败');return response.json()}),reviewReady]).then(([data,frequency])=>{
+Promise.all([fetch('./corpus.json?v=20261029-2023-june-audit-1').then(response=>{if(!response.ok)throw new Error('语料加载失败');return response.json()}),fetch('./frequency-full.json?v=20261029-2023-june-audit-1').then(response=>{if(!response.ok)throw new Error('整卷词频加载失败');return response.json()}),dictionaryReady,reviewReady]).then(([data,frequency,supplement])=>{
   archive=data;fullFrequency=frequency;
+  dictionarySupplement=supplement;
   buildFormLemmaMap();
   $('#library-count').textContent=`${data.examCount} 套 · ${data.passageCount} 篇`;
   const requested=new URLSearchParams(location.search).get('passage');
@@ -358,6 +488,7 @@ Promise.all([fetch('./corpus.json?v=20261029-2023-june-audit-1').then(response=>
   const initial=data.passages.findIndex(p=>p.id===(requested||remembered||TARGET));
   currentIndex=initial>=0?initial:data.passages.findIndex(p=>p.id===TARGET);
   renderPassage();renderMethod();
+  if ($('#favorites-dialog').open) renderFavorites();
   if(location.hash==='#listening')setStudyMode('listening');
   else if(location.hash==='#review-section')requestAnimationFrame(()=>$('#review-section').scrollIntoView());
 }).catch(error=>{$('#passage-body').innerHTML=`<div class="load-error">资料加载失败：${escapeHTML(error.message)}。请刷新页面重试。</div>`});
