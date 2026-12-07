@@ -1,3 +1,7 @@
+import {getChoice, saveChoice} from './answer-history.js';
+
+const ANSWER_SCOPE = 'listening:cet6_2024_06_2';
+const LAST_GROUP_KEY = 'cet6-2024-06-2-listening-last-group';
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 function wordify(value) {
   const source = String(value ?? '');
@@ -18,7 +22,6 @@ let current = 0;
 let mode = 'practice';
 let view = 'both';
 let root;
-const selectedOptions = new Map();
 const openTranslations = new Set();
 const openAnswers = new Set();
 
@@ -29,9 +32,10 @@ function groupCard(group, index) {
 
 function questionCard(question) {
   const number = question.number;
+  const selected = getChoice(ANSWER_SCOPE, number);
   return `<article class="listen-question" id="listen-q-${number}"><div class="listen-question-top"><span class="listen-q-no">${String(number).padStart(2, '0')}</span><div class="listen-question-heading"><small>${escapeHTML(question.type)} · 听力题干</small><h3 lang="en">${wordify(question.stem)}</h3></div></div><div class="listen-options">${question.options.map((option, index) => {
     const letter = 'ABCD'[index];
-    return `<label class="listen-option ${openAnswers.has(number) && letter === question.answer ? 'correct' : ''}" data-option="${letter}"><input type="radio" name="listen-q-${number}" value="${letter}" ${selectedOptions.get(number) === letter ? 'checked' : ''}><b>${letter}</b><span lang="en">${wordify(option)}</span></label>`;
+    return `<label class="listen-option ${openAnswers.has(number) && letter === question.answer ? 'correct' : ''}" data-option="${letter}"><input type="radio" name="listen-q-${number}" value="${letter}"${selected === letter ? ' checked' : ''}><b>${letter}</b><span lang="en">${wordify(option)}</span></label>`;
   }).join('')}</div><div class="listen-question-actions"><button type="button" data-listen-translate="${number}" aria-expanded="${openTranslations.has(number)}">题目翻译</button><button type="button" data-listen-answer="${number}" aria-expanded="${openAnswers.has(number)}">查看答案与解析</button></div><div class="listen-translation" id="listen-translation-${number}" ${openTranslations.has(number) ? '' : 'hidden'}><strong>题干</strong><p>${escapeHTML(question.stemZh)}</p>${question.optionsZh.map((option, index) => `<p><b>${'ABCD'[index]}.</b> ${escapeHTML(option)}</p>`).join('')}</div><div class="listen-answer" id="listen-answer-${number}" ${openAnswers.has(number) ? '' : 'hidden'}><div class="listen-answer-head"><strong>答案 ${question.answer}</strong><span>${escapeHTML(question.type)}</span><button type="button" data-listen-evidence="${escapeHTML(question.evidence)}">跳到原文定位 ↗</button></div><p><b>原文定位：</b><span lang="en">${wordify(question.evidenceEn)}</span></p><p><b>定位翻译：</b>${escapeHTML(question.evidenceZh)}</p><p><b>解题关键：</b>${escapeHTML(question.signal)}</p>${question.paraphrase.length ? `<div class="listen-analysis-block"><b>同义替换</b><ul>${question.paraphrase.map(item => `<li>${escapeHTML(item)}</li>`).join('')}</ul></div>` : ''}<div class="listen-analysis-block"><b>其他选项为什么不对</b><ul>${question.exclusions.map(item => `<li>${escapeHTML(item)}</li>`).join('')}</ul></div></div></article>`;
 }
 
@@ -55,12 +59,21 @@ function render() {
   }
 }
 
+function selectGroup(index) {
+  current = index;
+  try {
+    localStorage.setItem(LAST_GROUP_KEY, String(data.groups[index].start));
+  } catch {
+    // The selected group still works for this page when storage is unavailable.
+  }
+}
+
 function showEvidence(key) {
   const [start] = key.split('-');
   const index = data.groups.findIndex(group => String(group.start) === start);
   if (index < 0) return;
   mode = 'review';
-  current = index;
+  selectGroup(index);
   render();
   const target = root.querySelector(`#listen-p-${key}`);
   target?.classList.add('evidence-active');
@@ -83,11 +96,17 @@ export async function initListening(element) {
   const response = await fetch('./listening-data.json');
   if (!response.ok) throw new Error('听力资料加载失败');
   data = await response.json();
+  try {
+    const savedStart = localStorage.getItem(LAST_GROUP_KEY);
+    current = Math.max(0, data.groups.findIndex(group => String(group.start) === savedStart));
+  } catch {
+    // Keep the current group when storage is unavailable.
+  }
   render();
   root.addEventListener('click', event => {
     if (event.target.closest('.review-word')) { event.preventDefault(); return; }
     const group = event.target.closest('[data-listen-group]');
-    if (group) { current = Number(group.dataset.listenGroup); window.speechSynthesis?.cancel(); render(); root.scrollIntoView({behavior: 'smooth'}); return; }
+    if (group) { selectGroup(Number(group.dataset.listenGroup)); window.speechSynthesis?.cancel(); render(); root.scrollIntoView({behavior: 'smooth'}); return; }
     const lessonMode = event.target.closest('[data-listen-mode]');
     if (lessonMode) { mode = lessonMode.dataset.listenMode; render(); return; }
     const display = event.target.closest('[data-listen-view]');
@@ -104,7 +123,8 @@ export async function initListening(element) {
     if (speak) speakParagraph(Number(speak.dataset.listenSpeak));
   });
   root.addEventListener('change', event => {
-    if (event.target.id === 'listen-rate') root.querySelector('#listen-audio').playbackRate = Number(event.target.value);
-    if (event.target.matches('.listen-option input')) selectedOptions.set(Number(event.target.name.slice('listen-q-'.length)), event.target.value);
+    const input = event.target;
+    if (input.id === 'listen-rate') root.querySelector('#listen-audio').playbackRate = Number(input.value);
+    if (input.matches('.listen-option input:checked')) saveChoice(ANSWER_SCOPE, Number(input.name.slice('listen-q-'.length)), input.value);
   });
 }

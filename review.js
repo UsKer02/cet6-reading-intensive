@@ -1,3 +1,5 @@
+import {getChoice, saveChoice} from './answer-history.js';
+
 let reviewData;
 let readingQuestions;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -45,6 +47,11 @@ function generalExplanation(question, record) {
     }).join('')}</div><div class="review-boundary"><strong>进一步核对</strong><p>此处给出原题、参考答案、定位信息与选项判断。<a href="${esc(analysisUrl)}" target="_blank" rel="noopener noreferrer">${analysisLabel}</a></p></div>`;
 }
 
+function renderChoices(question, passageId) {
+  const selected = getChoice(`reading:${passageId}`, question.number);
+  return `<fieldset class="review-choices"><legend lang="en">${wordify(question.stem)}</legend>${question.options.map(option => `<label class="review-choice" data-review-option><input type="radio" name="review-${question.number}" value="${esc(option.key)}" aria-label="第 ${question.number} 题选 ${esc(option.key)}"${selected === option.key ? ' checked' : ''}><span class="review-choice-key">${esc(option.key)}</span><span lang="en">${wordify(option.text)}</span></label>`).join('')}</fieldset>`;
+}
+
 function renderGeneralReview(passageId) {
   const record = readingQuestions?.passages?.[passageId];
   if (!record) return '<div class="load-error">本篇题目资料暂缺。</div>';
@@ -54,7 +61,7 @@ function renderGeneralReview(passageId) {
   return `<p class="review-intro">每篇五道原题。先选答案，再分别展开题目翻译和答案解析；其他词汇也可点击查看。</p>
     <p class="review-source"><a href="${esc(record.questionSource)}" target="_blank" rel="noopener noreferrer">查看原试卷 ↗</a> · <a href="${esc(record.answerSource)}" target="_blank" rel="noopener noreferrer">核对参考答案 ↗</a><span>${translationNote}</span></p>
     ${record.questions.map(question => `<article class="review-question" data-review-question="${question.number}" data-review-passage="${esc(passageId)}"><div class="review-question-head"><div class="review-question-meta"><span class="review-question-number">${question.number}</span><span>原题与选项 · ${esc(question.type || '阅读理解')}</span></div><div class="review-actions"><button type="button" data-review-toggle="translation" data-question="${question.number}" aria-expanded="false" aria-controls="review-translation-${question.number}">翻译</button><button type="button" class="review-explain-button" data-review-toggle="explanation" data-question="${question.number}" aria-expanded="false" aria-controls="review-explanation-${question.number}">答案与详细解析</button></div></div>
-      <fieldset class="review-choices"><legend lang="en">${wordify(question.stem)}</legend>${question.options.map(option => `<label class="review-choice" data-review-option><input type="radio" name="review-${question.number}" value="${esc(option.key)}" aria-label="第 ${question.number} 题选 ${esc(option.key)}"><span class="review-choice-key">${esc(option.key)}</span><span lang="en">${wordify(option.text)}</span></label>`).join('')}</fieldset>
+      ${renderChoices(question, passageId)}
       <div class="review-translation" id="review-translation-${question.number}" hidden><h4>题干与选项翻译</h4><p>${esc(question.stemZh)}</p><ol type="A">${question.options.map(option => `<li>${esc(option.translation)}</li>`).join('')}</ol></div>
       <div class="review-explanation" id="review-explanation-${question.number}" hidden>${generalExplanation(question, record)}</div></article>`).join('')}`;
 }
@@ -74,9 +81,9 @@ export function renderReview(passageId) {
   const origin = reviewData.originalAvailable ? '原题与选项' : '复习改写题与选项';
   return `<p class="review-intro">先选一个答案，再按需查看翻译或详细解析。翻译与解析分别展开。</p>
     <p class="review-source"><a href="${esc(reviewData.questionSource)}" target="_blank" rel="noopener noreferrer">查看原试卷 ↗</a> · <a href="${esc(reviewData.answerSource)}" target="_blank" rel="noopener noreferrer">核对参考答案 ↗</a><span>${esc(reviewData.note)}</span></p>
-    ${reviewData.questions.map(question => `<article class="review-question" data-review-question="${question.number}">
+    ${reviewData.questions.map(question => `<article class="review-question" data-review-question="${question.number}" data-review-passage="${esc(passageId)}">
       <div class="review-question-head"><div class="review-question-meta"><span class="review-question-number">${question.number}</span><span>${origin} · ${esc(question.skill)}</span></div><div class="review-actions"><button type="button" data-review-toggle="translation" data-question="${question.number}" aria-expanded="false" aria-controls="review-translation-${question.number}">翻译</button><button type="button" class="review-explain-button" data-review-toggle="explanation" data-question="${question.number}" aria-expanded="false" aria-controls="review-explanation-${question.number}">答案与详细解析</button></div></div>
-      <fieldset class="review-choices"><legend lang="en">${wordify(question.stem)}</legend>${question.options.map(option => `<label class="review-choice" data-review-option><input type="radio" name="review-${question.number}" value="${esc(option.key)}" aria-label="第 ${question.number} 题选 ${esc(option.key)}"><span class="review-choice-key">${esc(option.key)}</span><span lang="en">${wordify(option.text)}</span></label>`).join('')}</fieldset>
+      ${renderChoices(question, passageId)}
       <div class="review-translation" id="review-translation-${question.number}" hidden><h4>题干与选项翻译</h4><p>${esc(question.translation)}</p><ol type="A">${question.options.map(option => `<li>${esc(option.translation)}</li>`).join('')}</ol></div>
       <div class="review-explanation" id="review-explanation-${question.number}" hidden>${explanation(question)}</div>
     </article>`).join('')}`;
@@ -104,19 +111,23 @@ export function handleReviewClick(event) {
   if (target.dataset.reviewToggle === 'explanation' && !region.hidden) {
     const card = target.closest('[data-review-question]');
     const question = questionForCard(card);
-    updateResult(target.closest('[data-review-question]'), question);
+    if (question) updateResult(card, question);
   }
   return true;
 }
 
 export function handleReviewChange(event) {
-  const card = event.target.closest('[data-review-question]');
-  if (!card || event.target.type !== 'radio') return;
+  const input = event.target;
+  const card = input.closest('[data-review-question]');
+  if (!card || !input.matches('input[type="radio"]:checked')) return;
   const question = questionForCard(card);
-  if (question) updateResult(card, question);
+  if (!question) return;
+  saveChoice(`reading:${card.dataset.reviewPassage}`, question.number, input.value);
+  updateResult(card, question);
 }
 
 function questionForCard(card) {
-  const questions = card.dataset.reviewPassage ? readingQuestions?.passages?.[card.dataset.reviewPassage]?.questions : reviewData?.questions;
+  const passageId = card.dataset.reviewPassage;
+  const questions = reviewData?.passageId === passageId ? reviewData.questions : readingQuestions?.passages?.[passageId]?.questions;
   return questions?.find(item => item.number === Number(card.dataset.reviewQuestion));
 }

@@ -1,6 +1,6 @@
-import {initReview, renderReview, handleReviewClick, handleReviewChange} from './review.js?v=20261029-2023-june-audit-1';
+import {initReview, renderReview, handleReviewClick, handleReviewChange} from './review.js?v=20261206-answer-history';
 import {loadGrammarData, renderInteractiveGrammar, handleGrammarClick, grammarMethod} from './grammar.js?v=20261029-grammar-style-4';
-import {initListening} from './listening.js';
+import {initListening} from './listening.js?v=20261206-answer-history';
 
 const TARGET = 'cet6_2024_06_2_p1';
 const LAST_PASSAGE_KEY = 'cet6-section-c-last-passage-v2';
